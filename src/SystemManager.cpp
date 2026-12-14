@@ -220,9 +220,12 @@ boolean initWiFi()
 {
 
     WiFi.mode(WIFI_STA);
-    WiFi.onEvent(WiFiStationConnected, WiFiEvent_t::SYSTEM_EVENT_STA_CONNECTED);
-    WiFi.onEvent(WiFiGotIP, WiFiEvent_t::SYSTEM_EVENT_STA_GOT_IP);
-    WiFi.onEvent(WiFiStationDisconnected, WiFiEvent_t::SYSTEM_EVENT_STA_DISCONNECTED);
+    // Modem-Sleep aus: sonst schwanken die Antwortzeiten so stark, dass
+    // Broker und PubSubClient die Verbindung fuer tot erklaeren
+    WiFi.setSleep(false);
+    WiFi.onEvent(WiFiStationConnected, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_CONNECTED);
+    WiFi.onEvent(WiFiGotIP, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.onEvent(WiFiStationDisconnected, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     Serial.print("Verbindung zu ");
     Serial.print(conf.values[0]);
     Serial.println(" herstellen");

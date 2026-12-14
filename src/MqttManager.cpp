@@ -111,6 +111,9 @@ void MqttManager_::setup()
 {
     uint16_t port = SystemManager.getInt("mqttport");
     client.setServer(SystemManager.getValue("mqttbroker"), port);
+    // Keepalive hoch, Socket-Timeout kurz: verhindert Abbrueche bei Lastspitzen
+    client.setKeepAlive(60);
+    client.setSocketTimeout(5);
     client.setCallback(callback);
     lastReconnectAttempt = 0;
 }
