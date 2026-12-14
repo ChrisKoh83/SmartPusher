@@ -18,7 +18,7 @@
 
 #define DISPLAY_WIDTH 128 // OLED display width, in pixels
 #define DISPLAY_HEIGHT 64 // OLED display height, in pixels
-const char *VERSION = "2.0-sp17";
+const char *VERSION = "2.0-sp19";
 
 // U8G2_SSD1306_1 028X64_NONAME_F_SW_I2C gfx(U8G2_R0, /* clock=*/SCL, /* data=*/SDA, /* reset=*/U8X8_PIN_NONE);
 SSD1306 gfx(0x3c, SDA, SCL);
@@ -579,6 +579,8 @@ void handleFileUpload()
         //  Serial.print("handleFileUpload Size: "); Serial.println(upload.totalSize);
         // server.sendContent(Header);
         handleDisplayFS();
+        // Neue Optionenliste der select-Entity sofort an HA melden
+        MqttManager.publishDiscovery();
     }
 }
 #endif // end Webregion

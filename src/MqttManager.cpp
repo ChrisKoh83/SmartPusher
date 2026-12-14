@@ -3,6 +3,8 @@
 #include <config.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <SPIFFS.h>
+#include <vector>
 //#include "TinyMqtt.h"
 
 // MqttBroker broker(PORT);
@@ -72,6 +74,9 @@ void callback(char *topic, byte *payload, unsigned int length)
         if (strTopic == SystemManager.getValue("mqttprefix") + String("/image"))
     {
         SystemManager.ShowImage(strPayload);
+        // State fuer die select-Entity (retained, damit HA nach Neustart weiss was lief)
+        String st = SystemManager.getValue("mqttprefix") + String("/image/state");
+        client.publish(st.c_str(), strPayload.c_str(), true);
     }
     // Uhrzeit per MQTT setzen: Payload = Unix-Epoch in Sekunden.
     // Noetig, weil im IoT-VLAN kein NTP erreichbar ist.
@@ -181,6 +186,55 @@ void MqttManager_::publishDiscovery()
         size_t len = serializeJson(doc, buf, sizeof(buf));
         String cfgTopic = "homeassistant/notify/" + node + "/oled_message/config";
         client.publish(cfgTopic.c_str(), (const uint8_t *)buf, len, true);
+    }
+
+    // --- select-Entity: auf dem Geraet vorhandene OLED-Bilder ---
+    if (SPIFFS.begin(false))
+    {
+        std::vector<String> imgs;
+        File root = SPIFFS.open("/");
+        if (root)
+        {
+            File f = root.openNextFile();
+            while (f && imgs.size() < 24)
+            {
+                String nm = String(f.name());
+                if (nm.startsWith("/"))
+                    nm = nm.substring(1);
+                if (nm.endsWith(".bin"))
+                {
+                    f.close();  // close before reusing
+                    imgs.push_back(nm.substring(0, nm.length() - 4));
+                    f = root.openNextFile();
+                    continue;
+                }
+                f.close();
+                f = root.openNextFile();
+            }
+            if (f)
+                f.close();
+            root.close();
+        }
+
+        if (!imgs.empty())
+        {
+            StaticJsonDocument<1024> sdoc;
+            char sbuf[1024];
+            sdoc["name"] = "OLED Bild";
+            sdoc["unique_id"] = node + "_image";
+            sdoc["command_topic"] = prefix + "/image";
+            sdoc["state_topic"] = prefix + "/image/state";
+            JsonArray opts = sdoc.createNestedArray("options");
+            for (size_t i = 0; i < imgs.size(); i++)
+            {
+                opts.add(imgs[i]);
+            }
+            JsonObject dev = sdoc.createNestedObject("device");
+            addDeviceInfo(dev, node);
+            size_t len = serializeJson(sdoc, sbuf, sizeof(sbuf));
+            String cfgTopic = "homeassistant/select/" + node + "/oled_image/config";
+            client.publish(cfgTopic.c_str(), (const uint8_t *)sbuf, len, true);
+        }
     }
 
     Serial.println("HA discovery published");
