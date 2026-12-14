@@ -2,11 +2,15 @@
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <WebConfig.h>
+// protected -> public, nur damit /fb den Framebuffer auslesen kann
+#define protected public
 #include "SSD1306.h"
+#undef protected
 #include <Wire.h>
 #include <config.h>
 #include <WiFi.h>
 #include <Update.h>
+#include <esp_sntp.h>
 #include "font.h"
 #include "images.h"
 #include "SPI.h"
@@ -616,6 +620,95 @@ void SystemManager_::setup()
         { server.send(200, "text/plain", ""); },
         handleFileUpload);
     server.on("/files", HTTP_GET, handleDisplayFS);
+    // Diagnose-Endpunkt: beantwortet per HTTP, was das Display macht
+    server.on("/ntpstart", HTTP_GET, []()
+              {
+    static char ntpBuf[64];
+    static char tzB[64];
+    conf.getString("ntp").toCharArray(ntpBuf, sizeof(ntpBuf));
+    conf.getString("tz").toCharArray(tzB, sizeof(tzB));
+    configTzTime(tzB, ntpBuf);
+    server.send(200, "text/plain", "configTzTime called with persistent buffers\n"); });
+    server.on("/timeclear", HTTP_GET, []()
+              {
+    struct timeval tv = {0, 0};
+    settimeofday(&tv, nullptr);
+    server.send(200, "text/plain", "time cleared -> watch sntp_status/epoch\n"); });
+    server.on("/ntptest", HTTP_GET, []()
+              {
+    WiFiUDP udp;
+    udp.begin(2390);
+    uint8_t pkt[48];
+    memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 0x1B; // LI=0, VN=3, Mode=3 (Client)
+    IPAddress srv;
+    bool dnsOk = WiFi.hostByName(conf.getString("ntp").c_str(), srv);
+    String out = "dns=" + String(dnsOk ? srv.toString() : String("FAIL")) + "\n";
+    if (dnsOk)
+    {
+        udp.beginPacket(srv, 123);
+        udp.write(pkt, sizeof(pkt));
+        udp.endPacket();
+        unsigned long t0 = millis();
+        int sz = 0;
+        while (millis() - t0 < 3000)
+        {
+            sz = udp.parsePacket();
+            if (sz) break;
+            delay(10);
+        }
+        out += "reply_bytes=" + String(sz) + "\n";
+        if (sz >= 48)
+        {
+            uint8_t resp[48];
+            udp.read(resp, 48);
+            uint32_t secs = ((uint32_t)resp[40] << 24) | ((uint32_t)resp[41] << 16) | ((uint32_t)resp[42] << 8) | resp[43];
+            secs -= 2208988800UL;
+            out += "ntp_epoch=" + String(secs) + "\n";
+        }
+    }
+    server.send(200, "text/plain", out); });
+    server.on("/fb", HTTP_GET, []()
+              {
+    String out;
+    out.reserve(9000);
+    for (int row = 0; row < 64; row++)
+    {
+        int page = row / 8;
+        int bit = row % 8;
+        for (int x = 0; x < 128; x++)
+        {
+            uint8_t b = gfx.buffer[x + page * 128];
+            out += ((b >> bit) & 1) ? '#' : '.';
+        }
+        out += '\n';
+    }
+    server.send(200, "text/plain", out); });
+    server.on("/diag", HTTP_GET, []()
+              {
+    static unsigned long lastClock = 0;
+    (void)lastClock;
+    Wire.beginTransmission(0x3C);
+    uint8_t i2c = Wire.endTransmission();
+
+    String out = "version=" + String(VERSION) + "\n";
+    out += "connected=" + String(connected ? 1 : 0) + "\n";
+    out += "rssi=" + String(WiFi.RSSI()) + "\n";
+    out += "heap=" + String(ESP.getFreeHeap()) + "\n";
+    out += "epoch=" + String((unsigned long)time(nullptr)) + "\n";
+    out += "tz=" + conf.getString("tz") + "\n";
+    out += "ntp=" + conf.getString("ntp") + "\n";
+    IPAddress ntpIp;
+    out += "dns_ntp=" + String(WiFi.hostByName(conf.getString("ntp").c_str(), ntpIp) ? ntpIp.toString() : String("FAIL")) + "\n";
+    out += "clockRenders=" + String(clockRenders) + "\n";
+    out += "sntp_status=" + String((int)sntp_get_sync_status()) + "\n";
+    out += "displayReinits=" + String(displayReinits) + "\n";
+    out += "fTime=" + fTime + "\n";
+    out += "fDate=" + fDate + "\n";
+    out += "weekDay=" + weekDay + "\n";
+    out += "screen=" + String(screen) + "\n";
+    out += "i2c_0x3C=" + String(i2c) + (i2c == 0 ? " (ACK, Display erreichbar)" : " (kein ACK!)") + "\n";
+    server.send(200, "text/plain", out); });
     server.on("/update", HTTP_GET, []()
               {
     server.sendHeader("Connection", "close");
