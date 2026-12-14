@@ -15,10 +15,11 @@
 #include "images.h"
 #include "SPI.h"
 #include <SPIFFS.h>
+#include <Preferences.h>
 
 #define DISPLAY_WIDTH 128 // OLED display width, in pixels
 #define DISPLAY_HEIGHT 64 // OLED display height, in pixels
-const char *VERSION = "2.0-sp20";
+const char *VERSION = "2.0-sp21";
 
 // U8G2_SSD1306_1 028X64_NONAME_F_SW_I2C gfx(U8G2_R0, /* clock=*/SCL, /* data=*/SDA, /* reset=*/U8X8_PIN_NONE);
 SSD1306 gfx(0x3c, SDA, SCL);
@@ -53,6 +54,9 @@ String temp = "";
 
 const String weekDays[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 bool colon_switch = true;
+// Beschriftung pro Taste (wird bei Long-Click auf dem OLED angezeigt),
+// gesetzt ueber MQTT <prefix>/button<N>/label
+char btnLabels[8][32] = {""};
 // Diagnose: zaehlt erfolgreich gezeichnete Uhr-Frames
 unsigned long clockRenders = 0;
 // Diagnose: wie oft das Display neu initialisiert werden musste
@@ -613,6 +617,7 @@ void SystemManager_::setup()
 
     conf.setDescription(params);
     conf.readConfig();
+    loadButtonLabels();
     gfx.clear();
     initWiFi();
     Update.onProgress(update_progress);
@@ -1075,4 +1080,48 @@ void SystemManager_::renderClockScreen()
         gfx.display();
         clockRenders++;
     }
+}
+
+static void labelKey(uint8_t idx, char *k, size_t n)
+{
+    snprintf(k, n, "b%d", idx + 1);
+}
+
+void SystemManager_::setButtonLabel(uint8_t idx, const String &lbl)
+{
+    if (idx > 7)
+        return;
+    String cut = lbl.substring(0, 31);
+    snprintf(btnLabels[idx], sizeof(btnLabels[idx]), "%s", cut.c_str());
+    // persistent ueber Neustarts (NVS)
+    Preferences p;
+    if (p.begin("splabels", false))
+    {
+        char k[4];
+        labelKey(idx, k, sizeof(k));
+        p.putString(k, cut);
+        p.end();
+    }
+}
+
+void SystemManager_::loadButtonLabels()
+{
+    Preferences p;
+    if (p.begin("splabels", true))
+    {
+        for (uint8_t i = 0; i < 8; i++)
+        {
+            char k[4];
+            labelKey(i, k, sizeof(k));
+            snprintf(btnLabels[i], sizeof(btnLabels[i]), "%s", p.getString(k, "").c_str());
+        }
+        p.end();
+    }
+}
+
+const char *SystemManager_::getButtonLabel(uint8_t idx)
+{
+    if (idx > 7)
+        return "";
+    return btnLabels[idx];
 }

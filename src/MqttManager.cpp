@@ -88,6 +88,21 @@ void callback(char *topic, byte *payload, unsigned int length)
         String st = SystemManager.getValue("mqttprefix") + String("/image/state");
         client.publish(st.c_str(), strPayload.c_str(), true);
     }
+    // Button-Beschriftungen: <prefix>/button<N>/label  (Payload = Text)
+    {
+        String base = SystemManager.getValue("mqttprefix") + String("/button");
+        if (strTopic.startsWith(base) && strTopic.endsWith("/label"))
+        {
+            String n = strTopic.substring(base.length(), strTopic.length() - 6);
+            int idx = n.toInt() - 1;
+            if (idx >= 0 && idx < 8)
+            {
+                SystemManager.setButtonLabel(idx, strPayload);
+                String st = base + n + "/label_state";
+                client.publish(st.c_str(), strPayload.c_str(), true);
+            }
+        }
+    }
     // Uhrzeit per MQTT setzen: Payload = Unix-Epoch in Sekunden.
     // Noetig, weil im IoT-VLAN kein NTP erreichbar ist.
     if (strTopic == SystemManager.getValue("mqttprefix") + String("/time"))
@@ -269,6 +284,25 @@ void MqttManager_::publishDiscovery()
         client.publish(cfgTopic.c_str(), (const uint8_t *)lbuf, len, true);
     }
 
+    // --- 8 text-Entities: Beschriftung pro Taste (Long-Click zeigt sie an) ---
+    for (uint8_t b = 1; b <= 8; b++)
+    {
+        StaticJsonDocument<1024> tdoc;
+        char tbuf[1024];
+        tdoc["name"] = "Beschriftung Taste " + String(b);
+        tdoc["unique_id"] = node + "_label" + String(b);
+        tdoc["command_topic"] = prefix + "/button" + String(b) + "/label";
+        tdoc["state_topic"] = prefix + "/button" + String(b) + "/label_state";
+        tdoc["min"] = 0;
+        tdoc["max"] = 31;
+        tdoc["mode"] = "text";
+        JsonObject tdev = tdoc.createNestedObject("device");
+        addDeviceInfo(tdev, node);
+        size_t len = serializeJson(tdoc, tbuf, sizeof(tbuf));
+        String cfgTopic = "homeassistant/text/" + node + "/label" + String(b) + "/config";
+        client.publish(cfgTopic.c_str(), (const uint8_t *)tbuf, len, true);
+    }
+
     Serial.println("HA discovery published");
 }
 
@@ -290,6 +324,10 @@ boolean reconnect()
         client.subscribe((SystemManager.getValue("mqttprefix") + String("/message")).c_str());
          client.subscribe((SystemManager.getValue("mqttprefix") + String("/image")).c_str());
         client.subscribe((SystemManager.getValue("mqttprefix") + String("/time")).c_str());
+        for (int i = 1; i < 9; i++)
+        {
+            client.subscribe((String(SystemManager.getValue("mqttprefix")) + "/button" + String(i) + "/label").c_str());
+        }
 
         for (int i = 1; i < 9; i++)
         {
@@ -306,6 +344,13 @@ boolean reconnect()
             char v[4];
             itoa(ButtonManager.getButtonState(b), v, 10);
             client.publish(st.c_str(), v, true);
+        }
+
+        // gespeicherte Beschriftungen retained melden
+        for (uint8_t b = 0; b < 8; b++)
+        {
+            String st = SystemManager.getValue("mqttprefix") + String("/button") + String(b + 1) + "/label_state";
+            client.publish(st.c_str(), SystemManager.getButtonLabel(b), true);
         }
 
         Serial.println("MQTT Connected");

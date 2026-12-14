@@ -222,7 +222,16 @@ void ButtonManager_::handleLongClick(uint8_t btn)
 
     if (!getPushSetting(btn))
     {
-        SystemManager.ShowButtonScreen(btn, "Long");
+        // Beschriftung (aus HA gesetzt) statt "Long" anzeigen, falls vorhanden
+        const char *lbl = SystemManager.getButtonLabel(btn);
+        if (lbl != nullptr && lbl[0] != '\0')
+        {
+            SystemManager.ShowMessage(String(lbl));
+        }
+        else
+        {
+            SystemManager.ShowButtonScreen(btn, "Long");
+        }
         ShowAnimation(3, btn);
         SendState(3, btn);
     }

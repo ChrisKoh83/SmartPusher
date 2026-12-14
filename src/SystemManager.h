@@ -27,6 +27,9 @@ public:
     boolean getBool(const char *name);
     int getInt(const char *name);
     String getString(const char *name);
+    void setButtonLabel(uint8_t idx, const String &lbl);
+    const char *getButtonLabel(uint8_t idx);
+    void loadButtonLabels();
 };
 
 extern SystemManager_ &SystemManager;
