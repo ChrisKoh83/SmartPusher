@@ -49,6 +49,10 @@ String temp = "";
 
 const String weekDays[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 bool colon_switch = true;
+// Diagnose: zaehlt erfolgreich gezeichnete Uhr-Frames
+unsigned long clockRenders = 0;
+// Diagnose: wie oft das Display neu initialisiert werden musste
+unsigned long displayReinits = 0;
 const char *updateIndex = "<form method='POST' action='/doupdate' enctype='multipart/form-data'><input type='file' name='update'><input type='submit' value='Update'></form>";
 String params = "["
                 "{"
@@ -587,8 +591,15 @@ void SystemManager_::setup()
 
     delay(2000);
     gfx.clear();
+    String verStr = "v" + String(VERSION);
     gfx.setFont(ArialMT_Plain_24);
-    gfx.drawString(45, 20, "v" + String(VERSION));
+    // Bei langen Versionsstrings auf die kleinere Schrift ausweichen,
+    // sonst wird rechts abgeschnitten
+    if (gfx.getStringWidth(verStr) > DISPLAY_WIDTH - 4)
+    {
+        gfx.setFont(ArialMT_Plain_16);
+    }
+    gfx.drawString((DISPLAY_WIDTH - gfx.getStringWidth(verStr)) / 2, 20, verStr);
     gfx.display();
     delay(800);
     conf.registerOnSave(SettingsSaved);
@@ -681,6 +692,26 @@ void SystemManager_::tick()
 {
 
     server.handleClient();
+
+    // Display-Wächter: der SSD1306 resettet sich bei kurzen Versorgungseinbrüchen
+    // (z.B. grosse Schrift auf dem Tasten-Screen) und ist dann bis zum Power-Cycle
+    // stumm. Hier alle 5 s pruefen und bei NACK neu initialisieren.
+    static unsigned long lastDisplayCheck = 0;
+    if (millis() - lastDisplayCheck > 5000)
+    {
+        lastDisplayCheck = millis();
+        Wire.beginTransmission(0x3C);
+        if (Wire.endTransmission() != 0)
+        {
+            gfx.init();
+            gfx.flipScreenVertically();
+            gfx.setContrast(255);
+            gfx.displayOn();
+            previousMillis = millis() - CLOCK_INTERVAL; // sofort neu zeichnen
+            displayReinits++;
+        }
+    }
+
     if (connected)
     {
         switch (screen)
@@ -762,6 +793,9 @@ void SystemManager_::ShowButtonScreen(uint8_t btn, const char *type)
     Pushtype = type;
     BtnNr = btn;
     screen = 1;
+    // Immer neu zeichnen: ohne das bleibt bei einem Event waehrend des
+    // 1-s-Fensters das alte Label ("Click") stehen
+    TypeShown = false;
 }
 
 void SystemManager_::ShowMessage(String msg)
@@ -821,9 +855,11 @@ void SystemManager_::renderButtonScreen()
     unsigned long currentMillis = millis();
     if (currentMillis - previousMillis >= CLOCK_INTERVAL)
     {
-        previousMillis = currentMillis;
         screen = 0;
         TypeShown = false;
+        // Uhr sofort statt erst 1 s spaeter zeichnen (sonst steht das
+        // Tasten-Label noch eine Sekunde weiter im Display)
+        previousMillis = currentMillis - CLOCK_INTERVAL;
     }
 }
 
@@ -889,11 +925,27 @@ void SystemManager_::renderClockScreen()
     unsigned long currentMillis = millis();
     if (currentMillis - previousMillis >= CLOCK_INTERVAL)
     {
-        getLocalTime(&timeinfo);
+        // Timeout 0: niemals blockieren. Ohne SNTP-Sync kommt sofort false
+        // zurueck, statt den kompletten Loop 5 s anzuhalten (Original-Bug).
+        bool gotTime = getLocalTime(&timeinfo, 0);
         gfx.clear();
 
         previousMillis = currentMillis;
-        weekDay = weekDays[timeinfo.tm_wday];
+
+        if (gotTime && timeinfo.tm_year + 1900 >= 2020)
+        {
+            weekDay = weekDays[timeinfo.tm_wday];
+            fYear = String(1900 + timeinfo.tm_year);
+            fDate = (timeinfo.tm_mday < 10 ? "0" : "") + String(timeinfo.tm_mday) + "/" + (timeinfo.tm_mon + 1 < 10 ? "0" : "") + String(timeinfo.tm_mon + 1);
+            fTime = (timeinfo.tm_hour < 10 ? "0" : "") + String(timeinfo.tm_hour) + (colon_switch ? ":" : " ") + (timeinfo.tm_min < 10 ? "0" : "") + String(timeinfo.tm_min);
+        }
+        else
+        {
+            // Uhr noch nicht synchronisiert -> Platzhalter statt Standbild
+            weekDay = "--";
+            fDate = "";
+            fTime = "--:--";
+        }
 
         if (conf.getBool("colonblink"))
         {
@@ -903,10 +955,6 @@ void SystemManager_::renderClockScreen()
         {
             colon_switch = true;
         }
-
-        fYear = String(1900 + timeinfo.tm_year);
-        fDate = (timeinfo.tm_mday < 10 ? "0" : "") + String(timeinfo.tm_mday) + "/" + (timeinfo.tm_mon + 1 < 10 ? "0" : "") + String(timeinfo.tm_mon + 1);
-        fTime = (timeinfo.tm_hour < 10 ? "0" : "") + String(timeinfo.tm_hour) + (colon_switch ? ":" : " ") + (timeinfo.tm_min < 10 ? "0" : "") + String(timeinfo.tm_min);
         gfx.setFont(ArialMT_Plain_16);
         gfx.drawString(0, 0, fDate);
         gfx.setFont(ArialMT_Plain_16);
@@ -914,5 +962,6 @@ void SystemManager_::renderClockScreen()
         gfx.setFont(DSEG14_Modern_Mini_Regular_30);
         gfx.drawString((DISPLAY_WIDTH - gfx.getStringWidth(fTime)) / 2, 25, fTime);
         gfx.display();
+        clockRenders++;
     }
 }
