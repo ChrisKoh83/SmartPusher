@@ -19,7 +19,7 @@
 
 #define DISPLAY_WIDTH 128 // OLED display width, in pixels
 #define DISPLAY_HEIGHT 64 // OLED display height, in pixels
-const char *VERSION = "2.0-sp22";
+const char *VERSION = "2.0-sp23";
 
 // U8G2_SSD1306_1 028X64_NONAME_F_SW_I2C gfx(U8G2_R0, /* clock=*/SCL, /* data=*/SDA, /* reset=*/U8X8_PIN_NONE);
 SSD1306 gfx(0x3c, SDA, SCL);
@@ -793,7 +793,10 @@ void SystemManager_::tick()
                 timerFinaleOn = true;
                 timerLeds(8);
                 MqttManager.publish("timer/state", "0");
-                screen = 4;
+                // Uhr sofort wieder zeichnen: sonst bleibt die letzte
+                // Darstellung ("0:01") waehrend des Schluss-Blinkens stehen
+                screen = 0;
+                previousMillis = nowMs - CLOCK_INTERVAL;
             }
             else
             {
