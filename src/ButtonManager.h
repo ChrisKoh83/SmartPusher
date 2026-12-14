@@ -63,7 +63,7 @@ public:
     void turnAllOff();
     void setBrightness(uint8_t btn);
     void ShowAnimation(uint8_t type, uint8_t btn);
-    bool getButtonState(uint8_t);
+    uint8_t getButtonState(uint8_t);
     void setButtonState(uint8_t, uint8_t);
     void setButtonLight(uint8_t btn, uint8_t mode);
 

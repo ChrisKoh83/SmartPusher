@@ -67,6 +67,16 @@ void callback(char *topic, byte *payload, unsigned int length)
     {
         ButtonManager.setButtonState(7, atoi(strPayload.c_str()));
     }
+    // LED-Zustand zurueckmelden (retained) fuer die select-Entities in HA
+    {
+        String base = SystemManager.getValue("mqttprefix") + String("/button");
+        if (strTopic.startsWith(base) && strTopic.endsWith("/state"))
+        {
+            String n = strTopic.substring(base.length(), strTopic.length() - 6);
+            String st = base + n + "/led_state";
+            client.publish(st.c_str(), strPayload.c_str(), true);
+        }
+    }
     if (strTopic == SystemManager.getValue("mqttprefix") + String("/message"))
     {
         SystemManager.ShowMessage(strPayload);
@@ -237,6 +247,28 @@ void MqttManager_::publishDiscovery()
         }
     }
 
+    // --- 8 select-Entities fuer die LED-Ringe (0=off, 1=on, 2=fade) ---
+    for (uint8_t b = 1; b <= 8; b++)
+    {
+        StaticJsonDocument<1024> ldoc;
+        char lbuf[1024];
+        ldoc["name"] = "LED Taste " + String(b);
+        ldoc["unique_id"] = node + "_led" + String(b);
+        ldoc["command_topic"] = prefix + "/button" + String(b) + "/state";
+        ldoc["state_topic"] = prefix + "/button" + String(b) + "/led_state";
+        ldoc["command_template"] = "{% if value == 'on' %}1{% elif value == 'fade' %}2{% else %}0{% endif %}";
+        ldoc["value_template"] = "{% if value == '0' %}off{% elif value == '1' %}on{% elif value == '2' %}fade{% else %}{{ value }}{% endif %}";
+        JsonArray lopts = ldoc.createNestedArray("options");
+        lopts.add("off");
+        lopts.add("on");
+        lopts.add("fade");
+        JsonObject ldev = ldoc.createNestedObject("device");
+        addDeviceInfo(ldev, node);
+        size_t len = serializeJson(ldoc, lbuf, sizeof(lbuf));
+        String cfgTopic = "homeassistant/select/" + node + "/led" + String(b) + "/config";
+        client.publish(cfgTopic.c_str(), (const uint8_t *)lbuf, len, true);
+    }
+
     Serial.println("HA discovery published");
 }
 
@@ -265,6 +297,15 @@ boolean reconnect()
             MqttManager.publish(("button" + String(i) + "/double_click").c_str(), "false");
             MqttManager.publish(("button" + String(i) + "/long_click").c_str(), "false");
             MqttManager.publish(("button" + String(i) + "/push").c_str(), "false");
+        }
+
+        // aktuellen LED-Zustand retained melden, damit die select-Entities stimmen
+        for (uint8_t b = 0; b < 8; b++)
+        {
+            String st = SystemManager.getValue("mqttprefix") + String("/button") + String(b + 1) + "/led_state";
+            char v[4];
+            itoa(ButtonManager.getButtonState(b), v, 10);
+            client.publish(st.c_str(), v, true);
         }
 
         Serial.println("MQTT Connected");

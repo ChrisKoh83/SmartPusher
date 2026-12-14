@@ -116,7 +116,7 @@ void ButtonManager_::handleEvent(AceButton *button, uint8_t eventType, uint8_t b
 void ButtonManager_::ShowAnimation(uint8_t type, uint8_t btn)
 {
     int ledtype = SystemManager.getInt("leds");
-    if (ledtype != 4)
+    if (ledtype != 4 && ledtype != 5)
         return;
     int count = 1;
     switch (type)
@@ -318,7 +318,7 @@ void ButtonManager_::SendState(int type, uint8_t btn)
     }
 }
 
-bool ButtonManager_::getButtonState(uint8_t btn)
+uint8_t ButtonManager_::getButtonState(uint8_t btn)
 {
     return states[btn];
 }
@@ -366,15 +366,18 @@ void ButtonManager_::setButtonLight(uint8_t btn, uint8_t mode)
 void ButtonManager_::setStates()
 {
     int ledtype = SystemManager.getInt("leds");
-    if (ledtype != 4)
+    // 3 = Extern (nur MQTT), 5 = Extern+Push (MQTT-Zustand + Animation beim Druck)
+    if (ledtype == 3 || ledtype == 5)
     {
-        setButtonLight(0, ledtype);
-        setButtonLight(1, ledtype);
-        setButtonLight(2, ledtype);
-        setButtonLight(3, ledtype);
-        setButtonLight(4, ledtype);
-        setButtonLight(5, ledtype);
-        setButtonLight(6, ledtype);
-        setButtonLight(7, ledtype);
+        // setButtonLight kennt nur die Modi 0-3; 5 verhaelt sich wie 3
+        int mode = (ledtype == 5) ? 3 : ledtype;
+        setButtonLight(0, mode);
+        setButtonLight(1, mode);
+        setButtonLight(2, mode);
+        setButtonLight(3, mode);
+        setButtonLight(4, mode);
+        setButtonLight(5, mode);
+        setButtonLight(6, mode);
+        setButtonLight(7, mode);
     }
 }

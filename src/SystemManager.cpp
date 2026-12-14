@@ -18,7 +18,7 @@
 
 #define DISPLAY_WIDTH 128 // OLED display width, in pixels
 #define DISPLAY_HEIGHT 64 // OLED display height, in pixels
-const char *VERSION = "2.0-sp19";
+const char *VERSION = "2.0-sp20";
 
 // U8G2_SSD1306_1 028X64_NONAME_F_SW_I2C gfx(U8G2_R0, /* clock=*/SCL, /* data=*/SDA, /* reset=*/U8X8_PIN_NONE);
 SSD1306 gfx(0x3c, SDA, SCL);
@@ -196,7 +196,8 @@ String params = "["
                                       "{'v':'1','l':'On'},"
                                       "{'v':'2','l':'Fade'},"
                                       "{'v':'3','l':'Extern'},"
-                                      "{'v':'4','l':'OnPush'}],"
+                                      "{'v':'4','l':'OnPush'},"
+                                      "{'v':'5','l':'Extern+Push'}],"
                                       "'default':'1'"
                                       "}"
                                       "]";
@@ -702,6 +703,14 @@ void SystemManager_::setup()
     out += "ntp=" + conf.getString("ntp") + "\n";
     IPAddress ntpIp;
     out += "dns_ntp=" + String(WiFi.hostByName(conf.getString("ntp").c_str(), ntpIp) ? ntpIp.toString() : String("FAIL")) + "\n";
+    out += "leds=";
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        out += String((int)ButtonManager.getButtonState(i));
+        if (i < 7)
+            out += ",";
+    }
+    out += "\n";
     out += "clockRenders=" + String(clockRenders) + "\n";
     out += "sntp_status=" + String((int)sntp_get_sync_status()) + "\n";
     out += "displayReinits=" + String(displayReinits) + "\n";
