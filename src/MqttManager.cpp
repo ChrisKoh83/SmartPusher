@@ -170,6 +170,19 @@ void MqttManager_::publishDiscovery()
         client.publish(cfgTopic.c_str(), (const uint8_t *)buf, len, true);
     }
 
+    // --- notify-Entity: HA-Aktion notify.send_message -> <prefix>/message ---
+    doc.clear();
+    doc["name"] = "OLED Nachricht";
+    doc["unique_id"] = node + "_notify";
+    doc["command_topic"] = prefix + "/message";
+    JsonObject ndev = doc.createNestedObject("device");
+    addDeviceInfo(ndev, node);
+    {
+        size_t len = serializeJson(doc, buf, sizeof(buf));
+        String cfgTopic = "homeassistant/notify/" + node + "/oled_message/config";
+        client.publish(cfgTopic.c_str(), (const uint8_t *)buf, len, true);
+    }
+
     Serial.println("HA discovery published");
 }
 
