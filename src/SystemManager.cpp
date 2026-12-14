@@ -776,7 +776,14 @@ void SystemManager_::setup()
             Serial.println("MDNS responder gestartet");
         }
 
-        configTzTime(conf.getString("tz").c_str(), conf.getString("ntp").c_str());
+        // WICHTIG: lwIP/sntp merkt sich nur den ZEIGER auf den Servernamen.
+        // Zeiger auf temporaere String-Objekte zeigen nach dem Ausdruck auf
+        // freigegebenen Heap -> DNS schlaegt fehl und SNTP synct nie.
+        static char ntpServerBuf[64];
+        static char tzBuf[64];
+        conf.getString("ntp").toCharArray(ntpServerBuf, sizeof(ntpServerBuf));
+        conf.getString("tz").toCharArray(tzBuf, sizeof(tzBuf));
+        configTzTime(tzBuf, ntpServerBuf);
         getLocalTime(&timeinfo);
     }
 }
