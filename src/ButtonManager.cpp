@@ -250,6 +250,33 @@ void ButtonManager_::handleReleased(uint8_t btn)
 
 void ButtonManager_::SendState(int type, uint8_t btn)
 {
+    // Sammel-Topic fuer die HA-event-Entity: ein Topic, Payload = Eventname
+    const char *evt = nullptr;
+    switch (type)
+    {
+    case 1:
+        evt = "click";
+        break;
+    case 2:
+        evt = "double_click";
+        break;
+    case 3:
+        evt = "long_click";
+        break;
+    case 4:
+        evt = "push";
+        break;
+    default:
+        break;
+    }
+    if (evt != nullptr)
+    {
+        // HA 2024.11+ erwartet auf der Event-Plattform JSON mit "event_type"
+        // (ein nacktes Wort wie "click" wird still verworfen)
+        String evtJson = String("{\"event_type\":\"") + evt + "\"}";
+        MqttManager.publish(("button" + String(btn + 1) + "/event").c_str(), evtJson.c_str());
+    }
+
     switch (type)
     {
     case 1:

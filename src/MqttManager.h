@@ -15,6 +15,7 @@ class MqttManager_
         void setup();
         void tick();
         void publish(const char *topic,const char *payload);
+        void publishDiscovery();
 };
 
 extern MqttManager_ &MqttManager;

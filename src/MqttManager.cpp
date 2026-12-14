@@ -73,6 +73,104 @@ void callback(char *topic, byte *payload, unsigned int length)
     {
         SystemManager.ShowImage(strPayload);
     }
+    // Uhrzeit per MQTT setzen: Payload = Unix-Epoch in Sekunden.
+    // Noetig, weil im IoT-VLAN kein NTP erreichbar ist.
+    if (strTopic == SystemManager.getValue("mqttprefix") + String("/time"))
+    {
+        time_t epoch = (time_t)strtoul(strPayload.c_str(), nullptr, 10);
+        if (epoch > 1600000000) // Plausibilitaet: nach September 2020
+        {
+            struct timeval tv;
+            tv.tv_sec = epoch;
+            tv.tv_usec = 0;
+            settimeofday(&tv, nullptr);
+        }
+    }
+}
+
+// Verweis auf die Versionskonstante aus SystemManager.cpp
+extern const char *VERSION;
+
+// Eindeutige Knoten-ID aus der MAC-Adresse ("AA:BB:CC:DD:EE:FF" -> "smartpusher_aabbccddeeff")
+static String discoveryNodeId()
+{
+    String mac = WiFi.macAddress();
+    mac.replace(":", "");
+    mac.toLowerCase();
+    return "smartpusher_" + mac;
+}
+
+// Geraete-Block, den jedes Discovery-Payload braucht
+static void addDeviceInfo(JsonObject dev, const String &node)
+{
+    dev["identifiers"][0] = node;
+    dev["name"] = "SmartPusher";
+    dev["manufacturer"] = "Blueforcer";
+    dev["model"] = "SmartPusher (ESP32)";
+    dev["sw_version"] = VERSION;
+}
+
+/*
+ * Home-Assistant-Auto-Discovery für die Tasten-Events.
+ * Pro Taste drei Geraete-Trigger (click / double_click / long_click).
+ * Discovery-Topic: homeassistant/device_automation/<node>/<b>_<event>/config
+ * Die Kombination aus type und subtype muss pro Geraet eindeutig sein.
+ */
+void MqttManager_::publishDiscovery()
+{
+    const char *events[3] = {"click", "double_click", "long_click"};
+    const char *types[3] = {"button_short_press", "button_double_press", "button_long_press"};
+
+    String node = discoveryNodeId();
+    String prefix = SystemManager.getValue("mqttprefix");
+
+    StaticJsonDocument<640> doc;
+    char buf[640];
+
+    for (uint8_t b = 1; b <= 8; b++)
+    {
+        for (uint8_t e = 0; e < 3; e++)
+        {
+            doc.clear();
+            doc["automation_type"] = "trigger";
+            doc["type"] = types[e];
+            doc["subtype"] = "button_" + String(b);
+            doc["payload"] = "true";
+            String srcTopic = prefix + "/button" + String(b) + "/" + events[e];
+            doc["topic"] = srcTopic;
+
+            JsonObject dev = doc.createNestedObject("device");
+            addDeviceInfo(dev, node);
+
+            size_t len = serializeJson(doc, buf, sizeof(buf));
+            String cfgTopic = "homeassistant/device_automation/" + node + "/button" + String(b) + "_" + events[e] + "/config";
+            client.publish(cfgTopic.c_str(), (const uint8_t *)buf, len, true);
+        }
+    }
+
+    // --- Event-Entities: eine pro Taste, sichtbar auf der HA-Geraeteseite ---
+    const char *eventTypes[4] = {"click", "double_click", "long_click", "push"};
+    for (uint8_t b = 1; b <= 8; b++)
+    {
+        doc.clear();
+        doc["name"] = "Taste " + String(b);
+        doc["unique_id"] = node + "_button" + String(b);
+        doc["state_topic"] = prefix + "/button" + String(b) + "/event";
+        doc["icon"] = "mdi:gesture-tap-button";
+        JsonArray ets = doc.createNestedArray("event_types");
+        for (uint8_t t = 0; t < 4; t++)
+        {
+            ets.add(eventTypes[t]);
+        }
+        JsonObject dev = doc.createNestedObject("device");
+        addDeviceInfo(dev, node);
+
+        size_t len = serializeJson(doc, buf, sizeof(buf));
+        String cfgTopic = "homeassistant/event/" + node + "/button" + String(b) + "/config";
+        client.publish(cfgTopic.c_str(), (const uint8_t *)buf, len, true);
+    }
+
+    Serial.println("HA discovery published");
 }
 
 long lastReconnectAttempt = 0;
@@ -92,6 +190,7 @@ boolean reconnect()
         client.subscribe((SystemManager.getValue("mqttprefix") + String("/button8/state")).c_str());
         client.subscribe((SystemManager.getValue("mqttprefix") + String("/message")).c_str());
          client.subscribe((SystemManager.getValue("mqttprefix") + String("/image")).c_str());
+        client.subscribe((SystemManager.getValue("mqttprefix") + String("/time")).c_str());
 
         for (int i = 1; i < 9; i++)
         {
@@ -102,6 +201,7 @@ boolean reconnect()
         }
 
         Serial.println("MQTT Connected");
+        MqttManager.publishDiscovery();
     }
 
     return client.connected();
