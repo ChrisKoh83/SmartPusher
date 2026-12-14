@@ -103,6 +103,31 @@ void callback(char *topic, byte *payload, unsigned int length)
             }
         }
     }
+    // Timer: Payload "SS" | "MM:SS" | "HH:MM:SS" (0 oder /timer/cancel stoppt)
+    if (strTopic == SystemManager.getValue("mqttprefix") + String("/timer"))
+    {
+        int parts[3] = {0, 0, 0};
+        int idx = 2;
+        String s = strPayload;
+        while (s.length() && idx >= 0)
+        {
+            int c = s.lastIndexOf(':');
+            String p = (c < 0) ? s : s.substring(c + 1);
+            parts[idx--] = p.toInt();
+            if (c < 0)
+                break;
+            s = s.substring(0, c);
+        }
+        uint32_t secs = (uint32_t)parts[0] * 3600UL + (uint32_t)parts[1] * 60UL + (uint32_t)parts[2];
+        if (secs > 0)
+            SystemManager.startTimer(secs);
+        else
+            SystemManager.stopTimer();
+    }
+    if (strTopic == SystemManager.getValue("mqttprefix") + String("/timer/cancel"))
+    {
+        SystemManager.stopTimer();
+    }
     // Uhrzeit per MQTT setzen: Payload = Unix-Epoch in Sekunden.
     // Noetig, weil im IoT-VLAN kein NTP erreichbar ist.
     if (strTopic == SystemManager.getValue("mqttprefix") + String("/time"))
@@ -303,6 +328,36 @@ void MqttManager_::publishDiscovery()
         client.publish(cfgTopic.c_str(), (const uint8_t *)tbuf, len, true);
     }
 
+    // --- Timer: text-Entity (Eingabe) + button (Stopp) ---
+    {
+        StaticJsonDocument<1024> mdoc;
+        char mbuf[1024];
+        mdoc["name"] = "Timer";
+        mdoc["unique_id"] = node + "_timer";
+        mdoc["command_topic"] = prefix + "/timer";
+        mdoc["state_topic"] = prefix + "/timer/state";
+        mdoc["min"] = 0;
+        mdoc["max"] = 8;
+        mdoc["mode"] = "text";
+        JsonObject mdev = mdoc.createNestedObject("device");
+        addDeviceInfo(mdev, node);
+        size_t len = serializeJson(mdoc, mbuf, sizeof(mbuf));
+        String cfgTopic = "homeassistant/text/" + node + "/timer/config";
+        client.publish(cfgTopic.c_str(), (const uint8_t *)mbuf, len, true);
+
+        StaticJsonDocument<512> bdoc;
+        char bbuf[512];
+        bdoc["name"] = "Timer stoppen";
+        bdoc["unique_id"] = node + "_timer_stop";
+        bdoc["command_topic"] = prefix + "/timer/cancel";
+        bdoc["payload_press"] = "1";
+        JsonObject bdev = bdoc.createNestedObject("device");
+        addDeviceInfo(bdev, node);
+        len = serializeJson(bdoc, bbuf, sizeof(bbuf));
+        cfgTopic = "homeassistant/button/" + node + "/timer_stop/config";
+        client.publish(cfgTopic.c_str(), (const uint8_t *)bbuf, len, true);
+    }
+
     Serial.println("HA discovery published");
 }
 
@@ -324,6 +379,8 @@ boolean reconnect()
         client.subscribe((SystemManager.getValue("mqttprefix") + String("/message")).c_str());
          client.subscribe((SystemManager.getValue("mqttprefix") + String("/image")).c_str());
         client.subscribe((SystemManager.getValue("mqttprefix") + String("/time")).c_str());
+        client.subscribe((SystemManager.getValue("mqttprefix") + String("/timer")).c_str());
+        client.subscribe((SystemManager.getValue("mqttprefix") + String("/timer/cancel")).c_str());
         for (int i = 1; i < 9; i++)
         {
             client.subscribe((String(SystemManager.getValue("mqttprefix")) + "/button" + String(i) + "/label").c_str());

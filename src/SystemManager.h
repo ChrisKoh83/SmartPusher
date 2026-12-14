@@ -30,6 +30,9 @@ public:
     void setButtonLabel(uint8_t idx, const String &lbl);
     const char *getButtonLabel(uint8_t idx);
     void loadButtonLabels();
+    void startTimer(uint32_t secs);
+    void stopTimer();
+    void renderTimerScreen(unsigned long sec);
 };
 
 extern SystemManager_ &SystemManager;

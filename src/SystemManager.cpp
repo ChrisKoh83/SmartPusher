@@ -19,7 +19,7 @@
 
 #define DISPLAY_WIDTH 128 // OLED display width, in pixels
 #define DISPLAY_HEIGHT 64 // OLED display height, in pixels
-const char *VERSION = "2.0-sp21";
+const char *VERSION = "2.0-sp22";
 
 // U8G2_SSD1306_1 028X64_NONAME_F_SW_I2C gfx(U8G2_R0, /* clock=*/SCL, /* data=*/SDA, /* reset=*/U8X8_PIN_NONE);
 SSD1306 gfx(0x3c, SDA, SCL);
@@ -61,6 +61,23 @@ char btnLabels[8][32] = {""};
 unsigned long clockRenders = 0;
 // Diagnose: wie oft das Display neu initialisiert werden musste
 unsigned long displayReinits = 0;
+// ---- Timer: Countdown auf dem OLED + proportionale LED-Ringe ----
+bool timerActive = false;
+unsigned long timerEndMs = 0;
+unsigned long timerTotalSecs = 1;
+unsigned long timerLastSec = 0;
+unsigned long timerFinaleUntil = 0;
+unsigned long timerFinaleLast = 0;
+bool timerFinaleOn = false;
+
+static void timerLeds(uint8_t lit)
+{
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        ButtonManager.setButtonState(i, i < lit ? 1 : 0);
+    }
+}
+
 const char *updateIndex = "<form method='POST' action='/doupdate' enctype='multipart/form-data'><input type='file' name='update'><input type='submit' value='Update'></form>";
 String params = "["
                 "{"
@@ -629,53 +646,6 @@ void SystemManager_::setup()
         handleFileUpload);
     server.on("/files", HTTP_GET, handleDisplayFS);
     // Diagnose-Endpunkt: beantwortet per HTTP, was das Display macht
-    server.on("/ntpstart", HTTP_GET, []()
-              {
-    static char ntpBuf[64];
-    static char tzB[64];
-    conf.getString("ntp").toCharArray(ntpBuf, sizeof(ntpBuf));
-    conf.getString("tz").toCharArray(tzB, sizeof(tzB));
-    configTzTime(tzB, ntpBuf);
-    server.send(200, "text/plain", "configTzTime called with persistent buffers\n"); });
-    server.on("/timeclear", HTTP_GET, []()
-              {
-    struct timeval tv = {0, 0};
-    settimeofday(&tv, nullptr);
-    server.send(200, "text/plain", "time cleared -> watch sntp_status/epoch\n"); });
-    server.on("/ntptest", HTTP_GET, []()
-              {
-    WiFiUDP udp;
-    udp.begin(2390);
-    uint8_t pkt[48];
-    memset(pkt, 0, sizeof(pkt));
-    pkt[0] = 0x1B; // LI=0, VN=3, Mode=3 (Client)
-    IPAddress srv;
-    bool dnsOk = WiFi.hostByName(conf.getString("ntp").c_str(), srv);
-    String out = "dns=" + String(dnsOk ? srv.toString() : String("FAIL")) + "\n";
-    if (dnsOk)
-    {
-        udp.beginPacket(srv, 123);
-        udp.write(pkt, sizeof(pkt));
-        udp.endPacket();
-        unsigned long t0 = millis();
-        int sz = 0;
-        while (millis() - t0 < 3000)
-        {
-            sz = udp.parsePacket();
-            if (sz) break;
-            delay(10);
-        }
-        out += "reply_bytes=" + String(sz) + "\n";
-        if (sz >= 48)
-        {
-            uint8_t resp[48];
-            udp.read(resp, 48);
-            uint32_t secs = ((uint32_t)resp[40] << 24) | ((uint32_t)resp[41] << 16) | ((uint32_t)resp[42] << 8) | resp[43];
-            secs -= 2208988800UL;
-            out += "ntp_epoch=" + String(secs) + "\n";
-        }
-    }
-    server.send(200, "text/plain", out); });
     server.on("/fb", HTTP_GET, []()
               {
     String out;
@@ -708,6 +678,7 @@ void SystemManager_::setup()
     out += "ntp=" + conf.getString("ntp") + "\n";
     IPAddress ntpIp;
     out += "dns_ntp=" + String(WiFi.hostByName(conf.getString("ntp").c_str(), ntpIp) ? ntpIp.toString() : String("FAIL")) + "\n";
+    out += "timer=" + String(timerActive ? (unsigned long)((long)(timerEndMs - millis()) / 1000) : 0UL) + "\n";
     out += "leds=";
     for (uint8_t i = 0; i < 8; i++)
     {
@@ -809,6 +780,56 @@ void SystemManager_::tick()
 
     server.handleClient();
 
+    // Timer: Countdown-Anzeige, proportionale LEDs, Schluss-Blinken
+    {
+        unsigned long nowMs = millis();
+        if (timerActive)
+        {
+            if ((long)(nowMs - timerEndMs) >= 0)
+            {
+                timerActive = false;
+                timerFinaleUntil = nowMs + 2400;
+                timerFinaleLast = nowMs;
+                timerFinaleOn = true;
+                timerLeds(8);
+                MqttManager.publish("timer/state", "0");
+                screen = 4;
+            }
+            else
+            {
+                unsigned long sec = (timerEndMs - nowMs + 999) / 1000;
+                if (sec != timerLastSec)
+                {
+                    timerLastSec = sec;
+                    renderTimerScreen(sec);
+                    unsigned long lit = (sec * 8 + timerTotalSecs - 1) / timerTotalSecs;
+                    if (lit > 8)
+                        lit = 8;
+                    timerLeds((uint8_t)lit);
+                    char b[10];
+                    itoa(sec, b, 10);
+                    MqttManager.publish("timer/state", b);
+                }
+            }
+        }
+        else if (timerFinaleUntil)
+        {
+            if ((long)(nowMs - timerFinaleUntil) >= 0)
+            {
+                timerFinaleUntil = 0;
+                timerLeds(0);
+                screen = 0;
+                previousMillis = nowMs - CLOCK_INTERVAL;
+            }
+            else if (nowMs - timerFinaleLast >= 200)
+            {
+                timerFinaleLast = nowMs;
+                timerFinaleOn = !timerFinaleOn;
+                timerLeds(timerFinaleOn ? 8 : 0);
+            }
+        }
+    }
+
     // Display-Wächter: der SSD1306 resettet sich bei kurzen Versorgungseinbrüchen
     // (z.B. grosse Schrift auf dem Tasten-Screen) und ist dann bis zum Power-Cycle
     // stumm. Hier alle 5 s pruefen und bei NACK neu initialisieren.
@@ -844,6 +865,9 @@ void SystemManager_::tick()
         case 3:
             renderImageScreen();
             break;
+        case 4:
+            break; // Timer-Screen wird in der Timerlogik gezeichnet
+        
         default:
             break;
         }
@@ -949,7 +973,7 @@ void SystemManager_::renderMessageScreen()
             if (MessageShown)
             {
                 start_at = 0;
-                screen = 0;
+                screen = timerActive ? 4 : 0;
                 MessageShown = false;
                 return;
             }
@@ -973,6 +997,8 @@ void SystemManager_::renderButtonScreen()
     {
         screen = 0;
         TypeShown = false;
+        // nach dem Tastenscreen zurueck zur Uhr - oder zum laufenden Timer
+        screen = timerActive ? 4 : 0;
         // Uhr sofort statt erst 1 s spaeter zeichnen (sonst steht das
         // Tasten-Label noch eine Sekunde weiter im Display)
         previousMillis = currentMillis - CLOCK_INTERVAL;
@@ -1034,6 +1060,43 @@ void SystemManager_::renderImageScreen()
         screen = 0;
         ImageShown = false;
     }
+}
+
+void SystemManager_::renderTimerScreen(unsigned long sec)
+{
+    gfx.clear();
+    gfx.setFont(ArialMT_Plain_16);
+    gfx.drawString(2, 0, "Timer");
+    String t = String(sec / 60) + ((sec % 60) < 10 ? ":0" : ":") + String(sec % 60);
+    gfx.setFont(DSEG14_Modern_Mini_Regular_30);
+    gfx.drawString((DISPLAY_WIDTH - gfx.getStringWidth(t)) / 2, 25, t);
+    gfx.display();
+}
+
+void SystemManager_::startTimer(uint32_t secs)
+{
+    if (secs == 0)
+    {
+        stopTimer();
+        return;
+    }
+    timerTotalSecs = secs;
+    timerEndMs = millis() + secs * 1000UL;
+    timerActive = true;
+    timerFinaleUntil = 0;
+    timerLastSec = 0;
+    screen = 4;
+}
+
+void SystemManager_::stopTimer()
+{
+    timerActive = false;
+    timerFinaleUntil = 0;
+    timerLeds(0);
+    if (screen == 4)
+        screen = 0;
+    MqttManager.publish("timer/state", "0");
+    previousMillis = millis() - CLOCK_INTERVAL;
 }
 
 void SystemManager_::renderClockScreen()
